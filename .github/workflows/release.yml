@@ -1,0 +1,35 @@
+name: Release
+
+on:
+  # Tag the integrated commit after the full Activity 4 integration test passes.
+  push:
+    tags:
+      - 'v*'
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: python -m pip install -r requirements.txt
+      - run: python -m unittest discover -v
+
+  release:
+    # The release uses the code at the tag. A failing test job blocks publication.
+    needs: test
+    runs-on: ubuntu-latest
+    permissions:
+      # Only the publishing job needs write access. The test job uses read access.
+      contents: write
+    steps:
+      - name: Publish GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: gh release create "$GITHUB_REF_NAME" --verify-tag --generate-notes
