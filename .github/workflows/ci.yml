@@ -1,5 +1,6 @@
 name: CI
 
+# Use the same test command here and locally so a CI failure is easy to reproduce.
 on:
   push:
   pull_request:

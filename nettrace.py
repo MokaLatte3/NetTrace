@@ -8,8 +8,8 @@ import formatter
 import ip_info
 
 
-METADATA_FIELDS = ("city", "region", "country", "isp", "asn")
-LOCAL_FIELDS = ("hostname", "local_ip", "is_private")
+METADATA_KEYS = ("city", "region", "country", "isp", "asn")
+LOCAL_KEYS = ("hostname", "local_ip", "is_private")
 
 
 def build_parser():
@@ -29,7 +29,7 @@ def build_parser():
 
 
 def _result_fields(data, fields):
-    # The display modules use N/A, while the result contract uses None.
+    # JSON and exports use None for missing values.
     values = {}
     for field in fields:
         value = data.get(field)
@@ -41,27 +41,33 @@ def main(argv=None):
     parser = build_parser()
     args = parser.parse_args(argv)
 
+    ipv4 = None
+    ipv6 = None
     if args.target is not None:
         try:
             version = ipaddress.ip_address(args.target).version
         except ValueError:
             parser.error(f"invalid IP address: {args.target}")
-        ipv4 = args.target if version == 4 else None
-        ipv6 = args.target if version == 6 else None
+        if version == 4:
+            ipv4 = args.target
+        else:
+            ipv6 = args.target
     else:
-        ipv4 = None if args.ipv6 else detection.get_public_ip(4)
-        ipv6 = None if args.ipv4 else detection.get_public_ip(6)
+        if not args.ipv6:
+            ipv4 = detection.get_public_ip(4)
+        if not args.ipv4:
+            ipv6 = detection.get_public_ip(6)
 
     lookup_ip = ipv4 or ipv6
     metadata = ip_info.get_metadata(lookup_ip) if lookup_ip else None
     result = {"ipv4": ipv4, "ipv6": ipv6}
-    result.update(_result_fields(metadata or {}, METADATA_FIELDS))
+    result.update(_result_fields(metadata or {}, METADATA_KEYS))
 
     if args.local:
         import netconfig
 
         local_info = netconfig.get_local_info()
-        result.update(_result_fields(local_info, LOCAL_FIELDS))
+        result.update(_result_fields(local_info, LOCAL_KEYS))
     if args.ping:
         import latency
 
@@ -80,17 +86,18 @@ def main(argv=None):
                 "Average latency": f"{latency_ms} ms" if latency_ms is not None else None,
             })
 
-    saved = True
     if args.export is not None:
         import exporter
 
         fmt = "csv" if args.export.lower().endswith(".csv") else "json"
-        saved = exporter.export(result, args.export, fmt)
-        message = f"Saved to {args.export}" if saved else f"Could not save {args.export}"
-        # Keep stdout usable as JSON when exporting and printing in one run.
-        print(message, file=sys.stderr if args.json else sys.stdout)
+        # Send the status to stderr so --json still prints valid JSON.
+        stream = sys.stderr if args.json else sys.stdout
+        if not exporter.export(result, args.export, fmt):
+            print(f"Could not save {args.export}", file=stream)
+            return 1
+        print(f"Saved to {args.export}", file=stream)
 
-    return 0 if lookup_ip and saved else 1
+    return 0 if lookup_ip else 1
 
 
 if __name__ == "__main__":
