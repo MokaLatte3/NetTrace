@@ -106,5 +106,64 @@ class TestFormatter(unittest.TestCase):
             with self.subTest(row=row):
                 self.assertIn(row, output)
 
+    def test_show_section_displays_title_keys_and_values(self):
+        console = Console(record=True)
+
+        data = {
+            "Hostname": "DESKTOP-PC",
+            "Local IP": "192.168.1.10",
+            "Private": "Yes"
+        }
+
+        with patch("formatter.Console", return_value=console):
+            formatter.show_section("Local Network Information", data)
+
+        output = console.export_text()
+
+        self.assertIn("Local Network Information", output)
+        self.assertIn("Hostname", output)
+        self.assertIn("DESKTOP-PC", output)
+        self.assertIn("Local IP", output)
+        self.assertIn("192.168.1.10", output)
+        self.assertIn("Private", output)
+        self.assertIn("Yes", output)
+
+
+    def test_show_section_none_value(self):
+        console = Console(record=True)
+
+        with patch("formatter.Console", return_value=console):
+            formatter.show_section("Network Information", {
+                "Gateway": None
+            })
+
+        output = console.export_text()
+
+        self.assertIn("Gateway", output)
+        self.assertIn("N/A", output)
+
+
+    def test_show_section_empty_dictionary(self):
+        console = Console(record=True)
+
+        with patch("formatter.Console", return_value=console):
+            formatter.show_section("Empty Information", {})
+
+        output = console.export_text()
+
+        self.assertIn("Empty Information", output)
+
+
+    def test_show_section_none_data(self):
+        console = Console(record=True)
+
+        with patch("formatter.Console", return_value=console):
+            formatter.show_section("Empty Information", None)
+
+        output = console.export_text()
+
+        self.assertIn("Empty Information", output)
+
+
 if __name__ == '__main__':
     unittest.main()

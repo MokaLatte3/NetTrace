@@ -40,3 +40,33 @@ def show(ipv4, ipv6, metadata):
 
     # Display the completed table in the terminal
     console.print(table)
+
+def show_section(title, data):
+    # Create a separate console instance for displaying additional information.
+    console = Console()
+
+    # Use a Rich table to keep additional network information organized.
+    table = Table(
+        title=title,
+        show_header=True,
+        header_style="bold cyan"
+    )
+
+    # Separate property names from their corresponding values.
+    table.add_column("Property", style="bold")
+    table.add_column("Value")
+
+    # Use an empty dictionary when no data is provided to prevent errors.
+    if data is None:
+        data = {}
+
+    # Add each dictionary entry as a separate row in the table.
+    for key, value in data.items():
+        # Display a consistent placeholder for unavailable information.
+        if value is None or value == "":
+            value = "N/A"
+
+        table.add_row(str(key), str(value))
+
+    # Display the completed table in the terminal.
+    console.print(table)
