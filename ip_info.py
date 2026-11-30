@@ -1,9 +1,15 @@
 # ip_info.py
-# Gets location and ISP info for an IP address using the free ipapi.co API.
+# Gets location and ISP info for an IP address. Tries ip-api.com first and
+# uses ipapi.co as a backup if that doesn't work.
 
 import requests
 
-URL = "https://ipapi.co/{}/json/"
+# ip-api's free plan only works over http, https needs a paid key.
+# fields= asks only for what we use so the reply is smaller
+PRIMARY_URL = "http://ip-api.com/json/{}?fields=status,message,city,regionName,country,isp,as"
+BACKUP_URL = "https://ipapi.co/{}/json/"
+
+TIMEOUT = 5
 
 
 def _na_dict():
@@ -25,35 +31,85 @@ def _get_value(data, field):
     return str(value).strip()
 
 
+def _get_json(url):
+    # returns the reply as a dict, or None if anything went wrong
+    try:
+        response = requests.get(url, timeout=TIMEOUT)
+
+        # 429 means we got rate limited. Anything that isn't 200 counts as failed.
+        if response.status_code != 200:
+            return None
+
+        data = response.json()
+        if not isinstance(data, dict):
+            return None
+        return data
+
+    except Exception:
+        # timeout, no internet, bad JSON, whatever. returning None lets
+        # get_metadata move on to the backup instead of crashing
+        return None
+
+
+def _from_ip_api(ip):
+    data = _get_json(PRIMARY_URL.format(ip))
+
+    # ip-api replies 200 even when it fails, it says so in "status" instead
+    # (like "fail" for private IPs like 192.168.x.x)
+    if data is None or data.get("status") != "success":
+        return None
+
+    # ip-api gives "as" like "AS9829 Globe Telecom", but ipapi.co only gives
+    # "AS9829". keep just the number part so both APIs look the same in the table
+    asn = _get_value(data, "as")
+    if asn != "N/A":
+        asn = asn.split()[0]
+
+    return {
+        "city": _get_value(data, "city"),
+        "region": _get_value(data, "regionName"),
+        "country": _get_value(data, "country"),
+        "isp": _get_value(data, "isp"),
+        "asn": asn,
+    }
+
+
+def _from_ipapi_co(ip):
+    data = _get_json(BACKUP_URL.format(ip))
+
+    # ipapi can reply 200 and still put "error": true in the body
+    if data is None or data.get("error"):
+        return None
+
+    # ipapi's field names are different from ours (country_name, org)
+    return {
+        "city": _get_value(data, "city"),
+        "region": _get_value(data, "region"),
+        "country": _get_value(data, "country_name"),
+        "isp": _get_value(data, "org"),
+        "asn": _get_value(data, "asn"),
+    }
+
+
 def get_metadata(ip):
-    # no IP = nothing to look up, and the free API has a request limit
+    # no IP = nothing to look up, and both free APIs have a request limit
     # so we don't waste a call
     if not ip or not str(ip).strip():
         return _na_dict()
 
     try:
-        response = requests.get(URL.format(ip), timeout=5)
+        # only call the backup if the first one failed, so we don't use up
+        # ipapi.co's daily limit for nothing
+        result = _from_ip_api(ip)
+        if result is None:
+            result = _from_ipapi_co(ip)
 
-        # 429 means we got rate limited. Anything that isn't 200 counts as failed.
-        if response.status_code != 200:
+        # both failed
+        if result is None:
             return _na_dict()
-
-        data = response.json()
-
-        # ipapi can reply 200 and still put "error": true in the body
-        if not isinstance(data, dict) or data.get("error"):
-            return _na_dict()
-
-        # ipapi's field names are different from ours (country_name, org)
-        return {
-            "city": _get_value(data, "city"),
-            "region": _get_value(data, "region"),
-            "country": _get_value(data, "country_name"),
-            "isp": _get_value(data, "org"),
-            "asn": _get_value(data, "asn"),
-        }
+        return result
 
     except Exception:
-        # timeout, no internet, bad JSON, whatever. The main program shouldn't
-        # crash because of this file, so every error just becomes N/A.
+        # the helpers already catch their own errors, this is just in case.
+        # the main program shouldn't crash because of this file
         return _na_dict()
