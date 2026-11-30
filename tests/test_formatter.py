@@ -2,6 +2,7 @@ import unittest
 from unittest.mock import patch
 from rich.console import Console
 from formatter import show
+import formatter
 
 class TestFormatter(unittest.TestCase):
     def setUp(self):
