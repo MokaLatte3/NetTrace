@@ -7,10 +7,10 @@ def export(data, path, fmt="json"):
     try:
         # Choosing the export format based on user input. Default is JSON, but CSV is also supported.
         if fmt == "json":
-            # UTF-8 ensures exported data supports different characters.
+            # build the text first so a failure doesn't leave a half-written file
+            text = json.dumps(data, indent=2)
             with open(path, "w", encoding="utf-8") as file:
-                # Indents makes JSON files easier to read
-                json.dump(data, file, indent=2)
+                file.write(text)
 
         elif fmt == "csv":
             # newline = "" prevents extra blank lines in CSV files on Windows.
