@@ -1,16 +1,16 @@
-# NetTrace
+NetTrace
 
-NetTrace is a Python command-line tool that shows your computer's **public IPv4 and IPv6 addresses**, along with information about that address: **city, region, country, ISP, and ASN**. It was built as a prototype for network technicians for DEVASC Project Activity 3.
+NetTrace is a Python command-line tool that shows your computer's **public IPv4 and IPv6 addresses**, along with information about that address: **city, region, country, ISP, and ASN**. It began as a prototype for network technicians in DEVASC Activity 3. Activity 4 adds local network details, TCP latency, structured output, and automated testing and releases.
 
 ## What it does
 
 When you run NetTrace, it:
 
 1. Gets your public IPv4 and IPv6 addresses from the [ipify](https://www.ipify.org/) API
-2. Looks up the location and network details of that address from the [ipapi.co](https://ipapi.co/) API
+2. Looks up IP metadata through [ip-api.com](https://ip-api.com/) and tries [ipapi.co](https://ipapi.co/) if the primary lookup fails.
 3. Shows everything in a formatted table in the terminal
 
-If something fails (no IPv6 on your network, no internet, a timeout, or the API rate-limiting you), NetTrace does **not** crash. It shows `N/A` for anything it couldn't get.
+Unavailable fields appear as `N/A` in terminal tables and CSV files, and as `null` in JSON.
 
 ## Requirements
 
@@ -46,7 +46,31 @@ Install the dependencies:
 pip install -r requirements.txt
 ```
 
-## Usage
+## Activity 4 usage
+
+| Option | Behavior |
+|---|---|
+| `--ipv4` or `--ipv6` | Detect only that version. These options are mutually exclusive. |
+| `--target IP` | Look up a supplied IP address and skip public IP detection. |
+| `--local` | Show the hostname, local IPv4 address, and whether it is private. |
+| `--ping [IP]` | Measure average TCP connection time to the supplied IP. The default IP is `8.8.8.8`. |
+| `--port PORT` | Set the TCP port for `--ping`. The default is `53`. |
+| `--json` | Print results as JSON. |
+| `--export FILE` | Save CSV when the filename ends in `.csv`, or JSON otherwise. |
+
+`--target` selects the address for the metadata lookup. `--ping` and `--port` select the destination for the TCP latency check.
+
+When used together, `--json` writes results to stdout and `--export` sends its status message to stderr. Missing result values appear as `null` in JSON and `N/A` in CSV.
+
+```bash
+python nettrace.py --target 1.1.1.1
+python nettrace.py --ipv6
+python nettrace.py --local --ping --export results.csv
+python nettrace.py --ping 1.1.1.1 --port 443
+python nettrace.py --target 2606:4700:4700::1111 --json --export results.json
+```
+
+## Default usage
 
 ```bash
 python nettrace.py          # show your public IP info
@@ -74,8 +98,9 @@ Example output:
 
 | Code | Meaning |
 |---|---|
-| `0` | At least one public IP address was found |
-| `1` | No IP address was found (e.g. no internet) |
+| `0` | An IP was found or supplied, and any requested export succeeded |
+| `1` | No IP was found or the export failed |
+| `2` | Invalid arguments |
 
 This lets other scripts check if NetTrace worked:
 
@@ -90,8 +115,12 @@ echo $LASTEXITCODE
 |---|---|
 | `nettrace.py` | Main program. Handles `--help`, calls the other modules in order, and returns the exit code |
 | `detection.py` | Gets the public IPv4/IPv6 address from ipify and checks it's a valid address |
-| `ip_info.py` | Gets city, region, country, ISP, and ASN from ipapi.co |
-| `formatter.py` | Displays the results in a table using the `rich` library |
+| `ip_info.py` | Gets IP metadata from ip-api.com with ipapi.co as a backup |
+| `formatter.py` | Displays the main table and optional sections using Rich |
+| `netconfig.py` | Gets the hostname, local IPv4 address, and private address status |
+| `latency.py` | Measures average TCP connection time for successful attempts |
+| `exporter.py` | Saves results as JSON or CSV |
+| `.github/workflows/` | Defines automated tests and tagged releases |
 | `tests/` | Unit tests for each module, plus an integration test |
 | `requirements.txt` | Python packages needed (`requests`, `rich`) |
 
@@ -111,16 +140,12 @@ ip_info.get_metadata(ip) -> dict
 formatter.show(ipv4, ipv6, metadata) -> None
     # prints the table; None or missing values are shown as "N/A"
 
+formatter.show_section(title, data) -> None
+netconfig.get_local_info() -> dict
+latency.measure_latency(host="8.8.8.8", port=53, count=3, timeout=2) -> float | None
+exporter.export(data, path, fmt="json") -> bool
 nettrace.main(argv=None) -> int
-    # runs the whole program and returns the exit code (0 or 1)
-```
-
-Flow:
-
-```
-nettrace.py ──► detection.py   (ipify)     → IPv4 / IPv6
-            ──► ip_info.py     (ipapi.co)  → city, region, country, ISP, ASN
-            ──► formatter.py               → table in the terminal
+    # Returns 0 or 1. Invalid CLI arguments cause argparse to exit with code 2.
 ```
 
 If no IPv4 address is found, `nettrace.py` uses the IPv6 address for the metadata lookup. If neither is found, it skips the lookup entirely.
@@ -134,21 +159,22 @@ python -m unittest discover -v
 All API calls in the tests are **mocked** (faked), so the tests run without internet and don't use up the API's free limit.
 
 - **Unit tests** check each module on its own.
-- **Integration test** (`tests/test_integration.py`) runs the real `detection`, `ip_info`, and `formatter` together, faking only the internet.
+- **Integration tests** (`tests/test_integration.py`) exercise the CLI and its real modules with mocked HTTP requests and sockets. The Activity 4 test also checks that the exported JSON matches the JSON printed by the CLI.
+
+## Continuous integration and releases
+
+GitHub Actions runs `python -m unittest discover -v` on Python 3.12 for pushes and pull requests. Pushing a tag that starts with `v` runs the same tests before creating the corresponding GitHub Release.
 
 ## Known limitations
 
-- **ipapi.co rate limits:** the free plan limits how many requests can come from one IP address. On shared networks (like mobile data, where many users share one public IP), the limit can be reached by other people, and the location fields will show `N/A`. The app still works and finds your IP.
+- **Metadata availability:** If both providers fail or return unusable data, the affected metadata fields show `N/A` in terminal output.
+- **TCP latency:** The result measures connection time to the selected IP and TCP port. If every attempt fails, the latency is unavailable.
 - **IPv6:** many networks don't support IPv6, so the IPv6 row will often show `N/A`. This is expected.
 
 ## Future enhancements (backlog)
 
 | Enhancement | Why |
 |---|---|
-| Fallback API (e.g. ip-api.com) when ipapi.co rate-limits | We hit ipapi.co's limit during testing; ip-api.com was confirmed to work on our network |
-| `--target <IP>` option | Let technicians look up any IP, not just their own |
-| `--json` output | Let other scripts use NetTrace's results |
-| Run tests automatically with GitHub Actions | Catch failing tests before they're merged |
 | Cache the last successful lookup | Avoid calling the API on every run and reduce rate-limit problems |
 
 ## How to continue the project
