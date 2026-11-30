@@ -47,7 +47,15 @@ class TestMain(unittest.TestCase):
                 mock_ip.assert_called_once_with(version)
 
     def test_invalid_arguments(self, mock_ip, mock_meta, mock_show):
-        for argv in [["--target", "example.com"], ["--ipv4", "--ipv6"]]:
+        for argv in [
+            ["--target", "example.com"],
+            ["--ipv4", "--ipv6"],
+            ["--ping", "not-an-ip"],
+            ["--ping", "1.1.1.1", "--port", "0"],
+            ["--ping", "1.1.1.1", "--port", "70000"],
+            ["--ping", "1.1.1.1", "--port", "abc"],
+            ["--port", "443"],  # --port without --ping
+        ]:
             with self.subTest(argv=argv), redirect_stderr(StringIO()):
                 with self.assertRaises(SystemExit) as ctx:
                     nettrace.main(argv)
@@ -73,12 +81,44 @@ class TestMain(unittest.TestCase):
         with patch.dict(sys.modules, {"netconfig": local, "latency": latency}):
             self.assertEqual(nettrace.main(["--target", "1.1.1.1", "--local", "--ping"]), 0)
         local.get_local_info.assert_called_once_with()
-        latency.measure_latency.assert_called_once_with()
+        # plain --ping should still use the default 8.8.8.8:53
+        latency.measure_latency.assert_called_once_with(host="8.8.8.8", port=53)
         self.assertEqual(mock_section.call_count, 2)
         mock_section.assert_any_call("Local Network", local.get_local_info.return_value)
         mock_section.assert_any_call("Latency", {
             "Target": "8.8.8.8:53", "Average latency": "0.0 ms",
         })
+
+    @patch("nettrace.formatter.show_section", create=True)
+    def test_ping_custom_target_and_port(self, mock_section, mock_ip, mock_meta, mock_show):
+        latency = Mock()
+        latency.measure_latency.return_value = 12.3
+        with patch.dict(sys.modules, {"latency": latency}):
+            self.assertEqual(nettrace.main(["--target", "1.1.1.1", "--ping", "1.1.1.1", "--port", "443"]), 0)
+        latency.measure_latency.assert_called_once_with(host="1.1.1.1", port=443)
+        mock_section.assert_called_once_with("Latency", {
+            "Target": "1.1.1.1:443", "Average latency": "12.3 ms",
+        })
+
+    @patch("nettrace.formatter.show_section", create=True)
+    def test_ping_ipv6_target_uses_brackets(self, mock_section, mock_ip, mock_meta, mock_show):
+        latency = Mock()
+        latency.measure_latency.return_value = None
+        with patch.dict(sys.modules, {"latency": latency}):
+            nettrace.main(["--target", "1.1.1.1", "--ping", "2001:4860:4860::8888"])
+        latency.measure_latency.assert_called_once_with(host="2001:4860:4860::8888", port=53)
+        # unreachable target: the latency row shows None, which the formatter turns into N/A
+        mock_section.assert_called_once_with("Latency", {
+            "Target": "[2001:4860:4860::8888]:53", "Average latency": None,
+        })
+
+    def test_ping_target_in_json(self, mock_ip, mock_meta, mock_show):
+        latency = Mock()
+        latency.measure_latency.return_value = 25.0
+        with patch.dict(sys.modules, {"latency": latency}), redirect_stdout(StringIO()) as stdout:
+            nettrace.main(["--target", "1.1.1.1", "--ping", "9.9.9.9", "--json"])
+        latency.measure_latency.assert_called_once_with(host="9.9.9.9", port=53)
+        self.assertEqual(json.loads(stdout.getvalue())["latency_ms"], 25.0)
 
     def test_json_contract(self, mock_ip, mock_meta, mock_show):
         mock_meta.return_value = {"city": "Manila", "asn": "N/A"}
