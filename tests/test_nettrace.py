@@ -1,5 +1,9 @@
+import json
+import sys
 import unittest
-from unittest.mock import patch
+from contextlib import redirect_stderr, redirect_stdout
+from io import StringIO
+from unittest.mock import Mock, patch
 
 import nettrace
 
@@ -33,6 +37,75 @@ class TestMain(unittest.TestCase):
         with self.assertRaises(SystemExit) as ctx:
             nettrace.main(["--help"])
         self.assertEqual(ctx.exception.code, 0)
+
+    def test_version_flags(self, mock_ip, mock_meta, mock_show):
+        for version, ip in [(4, "1.1.1.1"), (6, "2001:db8::1")]:
+            with self.subTest(version=version):
+                mock_ip.reset_mock()
+                mock_ip.return_value = ip
+                self.assertEqual(nettrace.main([f"--ipv{version}"]), 0)
+                mock_ip.assert_called_once_with(version)
+
+    def test_invalid_arguments(self, mock_ip, mock_meta, mock_show):
+        for argv in [["--target", "example.com"], ["--ipv4", "--ipv6"]]:
+            with self.subTest(argv=argv), redirect_stderr(StringIO()):
+                with self.assertRaises(SystemExit) as ctx:
+                    nettrace.main(argv)
+                self.assertEqual(ctx.exception.code, 2)
+        mock_ip.assert_not_called()
+        mock_meta.assert_not_called()
+        mock_show.assert_not_called()
+
+    def test_target_skips_detection(self, mock_ip, mock_meta, mock_show):
+        self.assertEqual(nettrace.main(["--target", "2001:db8::1"]), 0)
+        mock_ip.assert_not_called()
+        mock_meta.assert_called_once_with("2001:db8::1")
+        mock_show.assert_called_once_with(None, "2001:db8::1", FAKE_META)
+
+    @patch("nettrace.formatter.show_section", create=True)
+    def test_local_and_ping_sections(self, mock_section, mock_ip, mock_meta, mock_show):
+        local = Mock()
+        local.get_local_info.return_value = {
+            "hostname": "test-host", "local_ip": "192.168.1.10", "is_private": "Yes",
+        }
+        latency = Mock()
+        latency.measure_latency.return_value = 0.0
+        with patch.dict(sys.modules, {"netconfig": local, "latency": latency}):
+            self.assertEqual(nettrace.main(["--target", "1.1.1.1", "--local", "--ping"]), 0)
+        local.get_local_info.assert_called_once_with()
+        latency.measure_latency.assert_called_once_with()
+        self.assertEqual(mock_section.call_count, 2)
+        mock_section.assert_any_call("Local Network", local.get_local_info.return_value)
+        mock_section.assert_any_call("Latency", {
+            "Target": "8.8.8.8:53", "Average latency": "0.0 ms",
+        })
+
+    def test_json_contract(self, mock_ip, mock_meta, mock_show):
+        mock_meta.return_value = {"city": "Manila", "asn": "N/A"}
+        with redirect_stdout(StringIO()) as stdout:
+            self.assertEqual(nettrace.main(["--target", "1.1.1.1", "--json"]), 0)
+        self.assertEqual(json.loads(stdout.getvalue()), {
+            "ipv4": "1.1.1.1", "ipv6": None, "city": "Manila", "region": None,
+            "country": None, "isp": None, "asn": None,
+        })
+        mock_show.assert_not_called()
+
+    def test_export_formats_and_status(self, mock_ip, mock_meta, mock_show):
+        for path, fmt, saved in [("result.csv", "csv", True), ("result.json", "json", False)]:
+            with self.subTest(fmt=fmt):
+                exporter = Mock()
+                exporter.export.return_value = saved
+                with (
+                    patch.dict(sys.modules, {"exporter": exporter}),
+                    redirect_stdout(StringIO()) as stdout,
+                    redirect_stderr(StringIO()) as stderr,
+                ):
+                    status = nettrace.main(["--target", "1.1.1.1", "--json", "--export", path])
+                expected = {"ipv4": "1.1.1.1", "ipv6": None, **FAKE_META}
+                self.assertEqual(json.loads(stdout.getvalue()), expected)
+                exporter.export.assert_called_once_with(expected, path, fmt)
+                self.assertEqual(status, 0 if saved else 1)
+                self.assertEqual(stderr.getvalue().strip(), ("Saved to " if saved else "Could not save ") + path)
 
 
 if __name__ == "__main__":
